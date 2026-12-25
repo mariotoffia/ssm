@@ -5,7 +5,9 @@ package offlinetest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,7 +56,8 @@ var (
 )
 
 // serve returns a serializer that sends its calls to a server with the answers,
-// one for each action, the names of the actions called, and what is logged.
+// one for each action, the names of the actions called, and what is logged. As
+// AWS does, the server refuses to read more than 10 parameters in one call.
 func serve(t *testing.T, answers map[string]answer) (*ssm.Serializer, *[]string, *bytes.Buffer) {
 	t.Helper()
 
@@ -67,6 +70,11 @@ func serve(t *testing.T, answers map[string]answer) (*ssm.Serializer, *[]string,
 		a, ok := answers[action]
 		if !ok {
 			a = answer{http.StatusBadRequest, `{"__type":"UnexpectedCall","message":"` + action + `"}`}
+		}
+
+		var request struct{ Names []string }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Names) > 10 {
+			a = answer{http.StatusBadRequest, `{"__type":"ValidationException","message":"too many names"}`}
 		}
 
 		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
@@ -181,12 +189,50 @@ func TestUnmarshalTellsTheFieldsThatAreNotStored(t *testing.T) {
 	assert.NotContains(t, logged.String(), secret)
 }
 
+func TestUnmarshalReadsMoreThanTenParameters(t *testing.T) {
+	var stored []string
+	for i := 1; i <= 11; i++ {
+		stored = append(stored, fmt.Sprintf(`{"Name":"/dev/%s/p%d","Value":"v%d"}`, secret, i, i))
+	}
+
+	s, called, _ := serve(t, map[string]answer{
+		"GetParameters": {http.StatusOK, `{"Parameters":[` + strings.Join(stored, ",") + `]}`},
+	})
+
+	type eleven struct {
+		P1  string `pms:"p1"`
+		P2  string `pms:"p2"`
+		P3  string `pms:"p3"`
+		P4  string `pms:"p4"`
+		P5  string `pms:"p5"`
+		P6  string `pms:"p6"`
+		P7  string `pms:"p7"`
+		P8  string `pms:"p8"`
+		P9  string `pms:"p9"`
+		P10 string `pms:"p10"`
+		P11 string `pms:"p11"`
+	}
+
+	var v eleven
+	missing, err := s.Unmarshal(&v)
+
+	require.NoError(t, err)
+	assert.Empty(t, missing)
+	assert.Equal(t, eleven{"v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11"}, v)
+	assert.Equal(t, []string{"GetParameters", "GetParameters"}, *called)
+}
+
 func TestMarshalLogsNoValueItFailsToWrite(t *testing.T) {
-	s, _, logged := serve(t, map[string]answer{"PutParameter": denied})
+	// AWS quotes a value it does not accept.
+	s, _, logged := serve(t, map[string]answer{"PutParameter": {http.StatusBadRequest,
+		`{"__type":"ValidationException","message":"Value 'a-password' at 'value' failed to satisfy constraint"}`}})
 
 	failed := s.Marshal(&parameters{User: "a-password"})
 
 	require.Len(t, failed, 1)
-	assert.Contains(t, logged.String(), "AccessDeniedException")
+	for _, field := range failed {
+		assert.Contains(t, field.Error.Error(), "ValidationException")
+	}
+	assert.Contains(t, logged.String(), "Failed to write User")
 	assert.NotContains(t, logged.String(), "a-password")
 }

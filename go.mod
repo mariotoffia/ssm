@@ -5,6 +5,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.18.4
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.16.9
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.33.2
+	github.com/aws/smithy-go v1.13.5
 	github.com/coreos/go-systemd v0.0.0-20190321100706-95778dfbb74e // indirect
 	github.com/google/uuid v1.3.0
 	github.com/kr/pretty v0.1.0 // indirect

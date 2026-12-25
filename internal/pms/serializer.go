@@ -14,6 +14,9 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// maxNamesInOneRead is the most parameters AWS reads in one GetParameters call.
+const maxNamesInOneRead = 10
+
 // Serializer handles the parameter store communication
 type Serializer struct {
 	// AWS Config to use when communicating
@@ -57,30 +60,40 @@ func (p *Serializer) Get(node *parser.StructNode,
 	m := map[string]*parser.StructNode{}
 	parser.NodesToParameterMap(node, m, filter, []string{"pms"})
 	paths := parser.ExtractPaths(m)
-	if len(paths) == 0 {
-		// AWS refuses a request without names.
-		return map[string]support.FullNameField{}, p.populate(node, nil)
-	}
-
 	isSecure := isSecure(node)
-
-	params := &ssm.GetParametersInput{
-		Names:          paths,
-		WithDecryption: aws.Bool(isSecure),
-	}
 
 	log.Debug().Str("svc", p.service).
 		Str("package", "pms").
 		Str("method", "Get").
 		Msgf("Fetching %d parameters", len(paths))
 
-	prms, invalid, err := p.getFromAws(params)
-	if err != nil {
-		return nil, err
+	prms := map[string]types.Parameter{}
+	invalid := []string{}
+
+	for len(paths) > 0 {
+		n := len(paths)
+		if n > maxNamesInOneRead {
+			n = maxNamesInOneRead
+		}
+
+		read, missing, err := p.getFromAws(&ssm.GetParametersInput{
+			Names:          paths[:n],
+			WithDecryption: aws.Bool(isSecure),
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		for name, prm := range read {
+			prms[name] = prm
+		}
+
+		invalid = append(invalid, missing...)
+		paths = paths[n:]
 	}
 
 	im := p.handleInvalidRequestParameters(invalid, m, "find")
-	err = p.populate(node, prms)
+	err := p.populate(node, prms)
 
 	return im, err
 }
@@ -128,7 +141,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 		if err != nil {
 
 			im[node.FqName] = p.createFullNameFieldNode(*prm.Name, err, m[*prm.Name])
-			log.Debug().Str("svc", p.service).Msgf("Failed to write %s error: %v", m[*prm.Name].FqName, err)
+			log.Debug().Str("svc", p.service).Msgf("Failed to write %s", m[*prm.Name].FqName)
 
 		} else {
 
@@ -145,7 +158,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 				if err != nil {
 
 					im[node.FqName] = p.createFullNameFieldNode(*prm.Name, err, m[*prm.Name])
-					log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %s error: %v", m[*prm.Name].FqName, err)
+					log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %s", m[*prm.Name].FqName)
 
 				} else {
 
