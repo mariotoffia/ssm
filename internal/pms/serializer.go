@@ -14,6 +14,9 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// maxNamesInOneRead is the most parameters AWS reads in one GetParameters call.
+const maxNamesInOneRead = 10
+
 // Serializer handles the parameter store communication
 type Serializer struct {
 	// AWS Config to use when communicating
@@ -59,23 +62,38 @@ func (p *Serializer) Get(node *parser.StructNode,
 	paths := parser.ExtractPaths(m)
 	isSecure := isSecure(node)
 
-	params := &ssm.GetParametersInput{
-		Names:          paths,
-		WithDecryption: aws.Bool(isSecure),
-	}
-
 	log.Debug().Str("svc", p.service).
 		Str("package", "pms").
 		Str("method", "Get").
-		Msgf("Fetching: %v", params)
+		Msgf("Fetching %d parameters", len(paths))
 
-	prms, invalid, err := p.getFromAws(params)
-	if err != nil {
-		return nil, err
+	prms := map[string]types.Parameter{}
+	invalid := []string{}
+
+	for len(paths) > 0 {
+		n := len(paths)
+		if n > maxNamesInOneRead {
+			n = maxNamesInOneRead
+		}
+
+		read, missing, err := p.getFromAws(&ssm.GetParametersInput{
+			Names:          paths[:n],
+			WithDecryption: aws.Bool(isSecure),
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		for name, prm := range read {
+			prms[name] = prm
+		}
+
+		invalid = append(invalid, missing...)
+		paths = paths[n:]
 	}
 
 	im := p.handleInvalidRequestParameters(invalid, m, "find")
-	err = p.populate(node, prms)
+	err := p.populate(node, prms)
 
 	return im, err
 }
@@ -118,20 +136,20 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 		tags := prm.Tags
 		prm.Tags = nil
 
-		resp, err := client.PutParameter(context.Background(), &prm)
+		_, err := client.PutParameter(context.Background(), &prm)
 
 		if err != nil {
 
 			im[node.FqName] = p.createFullNameFieldNode(*prm.Name, err, m[*prm.Name])
-			log.Debug().Str("svc", p.service).Msgf("Failed to write %v error: %v", im[node.FqName], err)
+			log.Debug().Str("svc", p.service).Msgf("Failed to write %s", m[*prm.Name].FqName)
 
 		} else {
 
-			log.Debug().Str("svc", p.service).Msgf("Successfully wrote %v", resp)
+			log.Debug().Str("svc", p.service).Msgf("Successfully wrote %s", m[*prm.Name].FqName)
 
 			if len(tags) > 0 {
 
-				resp, err := client.AddTagsToResource(context.Background(), &ssm.AddTagsToResourceInput{
+				_, err := client.AddTagsToResource(context.Background(), &ssm.AddTagsToResourceInput{
 					ResourceId:   prm.Name,
 					ResourceType: types.ResourceTypeForTaggingParameter,
 					Tags:         tags,
@@ -140,16 +158,16 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 				if err != nil {
 
 					im[node.FqName] = p.createFullNameFieldNode(*prm.Name, err, m[*prm.Name])
-					log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %v error: %v", im[node.FqName], err)
+					log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %s", m[*prm.Name].FqName)
 
 				} else {
 
-					log.Debug().Str("svc", p.service).Msgf("Successfully wrote tags %v", resp)
+					log.Debug().Str("svc", p.service).Msgf("Successfully wrote tags on %s", m[*prm.Name].FqName)
 
 				}
 			} else {
 
-				log.Debug().Str("svc", p.service).Msgf("No tags to add to %s - skipping", *prm.Name)
+				log.Debug().Str("svc", p.service).Msgf("No tags to add to %s - skipping", m[*prm.Name].FqName)
 
 			}
 		}
@@ -177,7 +195,7 @@ func (p *Serializer) handleInvalidRequestParameters(
 
 			} else {
 
-				log.Warn().Str("service", p.service).Msgf("Could not %s %s in node map", operation, name)
+				log.Warn().Str("service", p.service).Msgf("Could not %s a parameter in node map", operation)
 
 			}
 		}
@@ -185,9 +203,9 @@ func (p *Serializer) handleInvalidRequestParameters(
 
 	if len(im) > 0 {
 
-		for key, val := range im {
+		for key := range im {
 
-			log.Debug().Msgf("not %s - %s [%s]", operation, key, val.RemoteName)
+			log.Debug().Msgf("not %s - %s", operation, key)
 
 		}
 

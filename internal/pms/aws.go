@@ -60,7 +60,7 @@ func (p *Serializer) getFromAws(params *ssm.GetParametersInput) (map[string]type
 
 		if err != nil {
 
-			return nil, nil, errors.Wrapf(err, "Failed fetch pms config entries %v", params)
+			return nil, nil, errors.Wrapf(err, "Failed fetch %d pms config entries", len(params.Names))
 
 		}
 

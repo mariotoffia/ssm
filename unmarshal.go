@@ -46,13 +46,17 @@ func (s *Serializer) unmarshal(v interface{},
 
 	var invalid map[string]support.FullNameField
 
+	// readErr is the first error of a read. The other store is still read, so
+	// the fields it holds are set.
+	var readErr error
+
 	if _, found := find(usage, UsePms); found {
 		pmsRepository, err := s.getAndConfigurePms()
 		if err != nil {
 			return nil, nil, err
 		}
 
-		invalid, err = pmsRepository.Get(node, filter)
+		invalid, readErr = pmsRepository.Get(node, filter)
 	}
 
 	if _, found := find(usage, UseAsm); found {
@@ -62,6 +66,10 @@ func (s *Serializer) unmarshal(v interface{},
 		}
 
 		invalid2, err := asmRepository.Get(node, filter)
+		if readErr == nil {
+			readErr = err
+		}
+
 		if invalid == nil && len(invalid2) > 0 {
 			invalid = map[string]support.FullNameField{}
 		}
@@ -72,5 +80,5 @@ func (s *Serializer) unmarshal(v interface{},
 		}
 	}
 
-	return invalid, node, err
+	return invalid, node, readErr
 }

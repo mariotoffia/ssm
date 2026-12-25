@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/mariotoffia/ssm/internal/common"
 	"github.com/mariotoffia/ssm/parser"
-	"github.com/rs/zerolog/log"
 )
 
 func genCreateSecretParams(nodes map[string]*parser.StructNode) []secretsmanager.CreateSecretInput {
@@ -70,7 +69,6 @@ func (p *Serializer) getFromAws(prm string,
 	resp, err := client.GetSecretValue(context.Background(), params)
 
 	if err != nil {
-		log.Debug().Msgf("error for '%s': %v err %v", prm, resp, err)
 		return nil, err
 	}
 	return resp, nil
@@ -82,12 +80,8 @@ func (p *Serializer) createAwsSecret(client *secretsmanager.Client,
 	resp, err := client.CreateSecret(context.Background(), &secret)
 
 	if err != nil {
-		log.Debug().Msgf("create error for '%s': %v err %v", *secret.Name, resp, err)
 		return nil, err
 	}
-
-	log.Debug().Str("svc", p.service).Str("method", "createAwsSecret").
-		Msgf("created secret %s value ***", *secret.Name)
 
 	return resp, nil
 
@@ -105,12 +99,8 @@ func (p *Serializer) updateAwsSecret(client *secretsmanager.Client,
 	})
 
 	if err != nil {
-		log.Debug().Msgf("update error for '%s': %v err %v", *secret.Name, resp, err)
 		return nil, err
 	}
-
-	log.Debug().Str("svc", p.service).Str("method", "updateAwsSecret").
-		Msgf("updated secret %s value ***", *secret.Name)
 
 	return resp, nil
 
@@ -125,12 +115,8 @@ func (p *Serializer) tagAwsSecret(client *secretsmanager.Client,
 	})
 
 	if err != nil {
-		log.Debug().Msgf("update tgs error for '%s': %v err %v", *secret.Name, resp, err)
 		return nil, err
 	}
-
-	log.Debug().Str("svc", p.service).Str("method", "tagAwsSecret").
-		Msgf("tagged secret %s tags %v", *secret.Name, secret.Tags)
 
 	return resp, nil
 
