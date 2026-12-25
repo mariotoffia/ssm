@@ -51,7 +51,7 @@ func (p *Serializer) Get(node *parser.StructNode,
 	log.Debug().Str("svc", p.service).
 		Str("package", "asm").
 		Str("method", "Get").
-		Msgf("Fetching: %v", extrprms)
+		Msgf("Fetching %d secrets", len(extrprms))
 
 	for _, prm := range extrprms {
 		if n, ok := m[prm]; ok {
@@ -70,7 +70,7 @@ func (p *Serializer) Get(node *parser.StructNode,
 
 					} else {
 
-						return nil, errors.Wrapf(err, "Failed fetch asm config entry %s", prm)
+						return nil, errors.Wrapf(err, "Failed fetch asm config entry of field %s", n.FqName)
 
 					}
 
@@ -82,7 +82,7 @@ func (p *Serializer) Get(node *parser.StructNode,
 				}
 			} else {
 
-				log.Warn().Str("svc", p.service).Msgf("tag is not asm tag! tag: %v", n)
+				log.Warn().Str("svc", p.service).Msgf("tag of field %s is not asm tag!", n.FqName)
 
 			}
 		}

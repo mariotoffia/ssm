@@ -70,7 +70,6 @@ func (p *Serializer) getFromAws(prm string,
 	resp, err := client.GetSecretValue(context.Background(), params)
 
 	if err != nil {
-		log.Debug().Msgf("error for '%s': %v err %v", prm, resp, err)
 		return nil, err
 	}
 	return resp, nil

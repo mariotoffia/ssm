@@ -57,6 +57,11 @@ func (p *Serializer) Get(node *parser.StructNode,
 	m := map[string]*parser.StructNode{}
 	parser.NodesToParameterMap(node, m, filter, []string{"pms"})
 	paths := parser.ExtractPaths(m)
+	if len(paths) == 0 {
+		// AWS refuses a request without names.
+		return map[string]support.FullNameField{}, p.populate(node, nil)
+	}
+
 	isSecure := isSecure(node)
 
 	params := &ssm.GetParametersInput{
@@ -67,7 +72,7 @@ func (p *Serializer) Get(node *parser.StructNode,
 	log.Debug().Str("svc", p.service).
 		Str("package", "pms").
 		Str("method", "Get").
-		Msgf("Fetching: %v", params)
+		Msgf("Fetching %d parameters", len(paths))
 
 	prms, invalid, err := p.getFromAws(params)
 	if err != nil {
@@ -123,7 +128,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 		if err != nil {
 
 			im[node.FqName] = p.createFullNameFieldNode(*prm.Name, err, m[*prm.Name])
-			log.Debug().Str("svc", p.service).Msgf("Failed to write %v error: %v", im[node.FqName], err)
+			log.Debug().Str("svc", p.service).Msgf("Failed to write %s error: %v", m[*prm.Name].FqName, err)
 
 		} else {
 
@@ -140,7 +145,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 				if err != nil {
 
 					im[node.FqName] = p.createFullNameFieldNode(*prm.Name, err, m[*prm.Name])
-					log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %v error: %v", im[node.FqName], err)
+					log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %s error: %v", m[*prm.Name].FqName, err)
 
 				} else {
 
@@ -177,7 +182,7 @@ func (p *Serializer) handleInvalidRequestParameters(
 
 			} else {
 
-				log.Warn().Str("service", p.service).Msgf("Could not %s %s in node map", operation, name)
+				log.Warn().Str("service", p.service).Msgf("Could not %s a parameter in node map", operation)
 
 			}
 		}
@@ -185,9 +190,9 @@ func (p *Serializer) handleInvalidRequestParameters(
 
 	if len(im) > 0 {
 
-		for key, val := range im {
+		for key := range im {
 
-			log.Debug().Msgf("not %s - %s [%s]", operation, key, val.RemoteName)
+			log.Debug().Msgf("not %s - %s", operation, key)
 
 		}
 
