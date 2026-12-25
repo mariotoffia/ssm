@@ -5,10 +5,7 @@ package offlinetest
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,10 +44,14 @@ type answer struct {
 	body   string
 }
 
-func denied() answer {
-	return answer{http.StatusBadRequest,
+var (
+	denied = answer{http.StatusBadRequest,
 		`{"__type":"AccessDeniedException","message":"not authorized to perform this action"}`}
-}
+	storedUser = answer{http.StatusOK,
+		`{"Parameters":[{"Name":"/dev/` + secret + `/user","Value":"bo"}]}`}
+	storedKey = answer{http.StatusOK,
+		`{"Name":"/dev/` + secret + `/key","SecretString":"k"}`}
+)
 
 // serve returns a serializer that sends its calls to a server with the answers,
 // one for each action, the names of the actions called, and what is logged.
@@ -59,7 +60,6 @@ func serve(t *testing.T, answers map[string]answer) (*ssm.Serializer, *[]string,
 
 	called := &[]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = ioutil.ReadAll(r.Body)
 		target := strings.Split(r.Header.Get("X-Amz-Target"), ".")
 		action := target[len(target)-1]
 		*called = append(*called, action)
@@ -97,45 +97,26 @@ func serve(t *testing.T, answers map[string]answer) (*ssm.Serializer, *[]string,
 	return ssm.NewSsmSerializerFromConfig("dev", "svc", config).UsePrefix("/" + secret), called, logged
 }
 
-func ok(t *testing.T, v interface{}) answer {
-	t.Helper()
-
-	body, err := json.Marshal(v)
-	require.NoError(t, err)
-
-	return answer{http.StatusOK, string(body)}
-}
-
-func codeOf(err error) string {
-	var refused smithy.APIError
-	if errors.As(err, &refused) {
-		return refused.ErrorCode()
-	}
-
-	return fmt.Sprintf("no error of AWS: %v", err)
-}
-
 func TestUnmarshalReturnsTheErrorOfAWS(t *testing.T) {
-	value := map[string]interface{}{"Parameters": []map[string]string{{"Name": "/dev/" + secret + "/user", "Value": "bo"}}}
-
 	for name, c := range map[string]struct {
 		into    interface{}
 		answers map[string]answer
 	}{
-		"parameter store": {&parameters{}, map[string]answer{"GetParameters": denied()}},
-		"secrets manager": {&secrets{}, map[string]answer{"GetSecretValue": denied()}},
+		"parameter store": {&parameters{}, map[string]answer{"GetParameters": denied}},
+		"secrets manager": {&secrets{}, map[string]answer{"GetSecretValue": denied}},
 		"only the first of the two refuses": {&both{}, map[string]answer{
-			"GetParameters": denied(), "GetSecretValue": ok(t, map[string]string{"Name": "key", "SecretString": "k"})}},
+			"GetParameters": denied, "GetSecretValue": storedKey}},
 		"only the second of the two refuses": {&both{}, map[string]answer{
-			"GetParameters": ok(t, value), "GetSecretValue": denied()}},
+			"GetParameters": storedUser, "GetSecretValue": denied}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _, logged := serve(t, c.answers)
 
 			_, err := s.Unmarshal(c.into)
 
-			require.Error(t, err)
-			assert.Equal(t, "AccessDeniedException", codeOf(err))
+			var refused smithy.APIError
+			require.True(t, errors.As(err, &refused), "no error of AWS: %v", err)
+			assert.Equal(t, "AccessDeniedException", refused.ErrorCode())
 			assert.NotContains(t, err.Error(), secret)
 			assert.NotContains(t, logged.String(), secret)
 		})
@@ -144,8 +125,8 @@ func TestUnmarshalReturnsTheErrorOfAWS(t *testing.T) {
 
 func TestUnmarshalReadsTheSecretsWhenTheParameterStoreRefuses(t *testing.T) {
 	s, _, _ := serve(t, map[string]answer{
-		"GetParameters":  denied(),
-		"GetSecretValue": ok(t, map[string]string{"Name": "key", "SecretString": "k"}),
+		"GetParameters":  denied,
+		"GetSecretValue": storedKey,
 	})
 
 	var v both
@@ -157,7 +138,7 @@ func TestUnmarshalReadsTheSecretsWhenTheParameterStoreRefuses(t *testing.T) {
 
 func TestUnmarshalDoesNotCallTheParameterStoreWithoutParameters(t *testing.T) {
 	s, called, _ := serve(t, map[string]answer{
-		"GetSecretValue": ok(t, map[string]string{"Name": "key", "SecretString": "k"}),
+		"GetSecretValue": storedKey,
 	})
 
 	var v secrets
@@ -171,9 +152,8 @@ func TestUnmarshalDoesNotCallTheParameterStoreWithoutParameters(t *testing.T) {
 
 func TestUnmarshalLogsNoPathOfWhatItReads(t *testing.T) {
 	s, _, logged := serve(t, map[string]answer{
-		"GetParameters": ok(t, map[string]interface{}{
-			"Parameters": []map[string]string{{"Name": "/dev/" + secret + "/user", "Value": "bo"}}}),
-		"GetSecretValue": ok(t, map[string]string{"Name": "/dev/" + secret + "/key", "SecretString": "k"}),
+		"GetParameters":  storedUser,
+		"GetSecretValue": storedKey,
 	})
 
 	var v both
@@ -188,7 +168,7 @@ func TestUnmarshalLogsNoPathOfWhatItReads(t *testing.T) {
 
 func TestUnmarshalTellsTheFieldsThatAreNotStored(t *testing.T) {
 	s, _, logged := serve(t, map[string]answer{
-		"GetParameters":  ok(t, map[string]interface{}{"InvalidParameters": []string{"/dev/" + secret + "/user"}}),
+		"GetParameters":  {http.StatusOK, `{"InvalidParameters":["/dev/` + secret + `/user"]}`},
 		"GetSecretValue": {http.StatusBadRequest, `{"__type":"ResourceNotFoundException","message":"not found"}`},
 	})
 
@@ -202,7 +182,7 @@ func TestUnmarshalTellsTheFieldsThatAreNotStored(t *testing.T) {
 }
 
 func TestMarshalLogsNoValueItFailsToWrite(t *testing.T) {
-	s, _, logged := serve(t, map[string]answer{"PutParameter": denied()})
+	s, _, logged := serve(t, map[string]answer{"PutParameter": denied})
 
 	failed := s.Marshal(&parameters{User: "a-password"})
 
