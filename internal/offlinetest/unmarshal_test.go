@@ -240,7 +240,7 @@ func TestMarshalLogsNoPathAndNoValue(t *testing.T) {
 		logged  string
 	}{
 		"parameter written": {&parameters{User: "a-password"},
-			map[string]answer{"PutParameter": done}, 0, "User"},
+			map[string]answer{"PutParameter": done}, 0, "Successfully wrote User"},
 		"parameter refused": {&parameters{User: "a-password"},
 			map[string]answer{"PutParameter": refused}, 1, "Failed to write User"},
 		"secret created": {&secrets{Key: "a-password"},

@@ -136,7 +136,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 		tags := prm.Tags
 		prm.Tags = nil
 
-		resp, err := client.PutParameter(context.Background(), &prm)
+		_, err := client.PutParameter(context.Background(), &prm)
 
 		if err != nil {
 
@@ -145,11 +145,11 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 
 		} else {
 
-			log.Debug().Str("svc", p.service).Msgf("Successfully wrote %v", resp)
+			log.Debug().Str("svc", p.service).Msgf("Successfully wrote %s", m[*prm.Name].FqName)
 
 			if len(tags) > 0 {
 
-				resp, err := client.AddTagsToResource(context.Background(), &ssm.AddTagsToResourceInput{
+				_, err := client.AddTagsToResource(context.Background(), &ssm.AddTagsToResourceInput{
 					ResourceId:   prm.Name,
 					ResourceType: types.ResourceTypeForTaggingParameter,
 					Tags:         tags,
@@ -162,7 +162,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 
 				} else {
 
-					log.Debug().Str("svc", p.service).Msgf("Successfully wrote tags %v", resp)
+					log.Debug().Str("svc", p.service).Msgf("Successfully wrote tags on %s", m[*prm.Name].FqName)
 
 				}
 			} else {
