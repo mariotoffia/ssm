@@ -158,8 +158,8 @@ func (s *Serializer) Unmarshal(v interface{}) (map[string]support.FullNameField,
 // UnmarshalWithOpts creates the in param struct pointer (and sub struct as well).
 // It will populate the fields that are denoted with pms and asm
 // with data from the Systems Manager. It returns a map contains fields that
-// where requested but not set. This version of Unmarshal accepts a set of inclusion
-// & exclusion filters. The type is only initialized with the non excluded or explicit
+// where requested but not set, and the error of AWS when a read failed, as Unmarshal
+// does. This version of Unmarshal accepts a set of inclusion & exclusion filters. The type is only initialized with the non excluded or explicit
 // included field. By default  property is excluded. See @support.FieldFilters for more
 // information about filtering. It also accepts a set of usage directives that the calling
 // code may turn off or on certain tags (for example do only unmarshal PMS data). By
@@ -171,7 +171,8 @@ func (s *Serializer) UnmarshalWithOpts(v interface{},
 }
 
 // AdvUnmarshalWithOpts is the same function as the UnmarshalWithOpts but is
-// also returns the tree of parsed node to be post-processed.
+// also returns the tree of parsed node to be post-processed. It returns the error
+// of AWS when a read failed, as Unmarshal does.
 func (s *Serializer) AdvUnmarshalWithOpts(v interface{},
 	filter *support.FieldFilters,
 	usage []Usage) (map[string]support.FullNameField, *parser.StructNode, error) {

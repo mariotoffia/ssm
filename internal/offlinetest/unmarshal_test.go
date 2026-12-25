@@ -222,17 +222,49 @@ func TestUnmarshalReadsMoreThanTenParameters(t *testing.T) {
 	assert.Equal(t, []string{"GetParameters", "GetParameters"}, *called)
 }
 
-func TestMarshalLogsNoValueItFailsToWrite(t *testing.T) {
+func TestMarshalLogsNoPathAndNoValue(t *testing.T) {
 	// AWS quotes a value it does not accept.
-	s, _, logged := serve(t, map[string]answer{"PutParameter": {http.StatusBadRequest,
-		`{"__type":"ValidationException","message":"Value 'a-password' at 'value' failed to satisfy constraint"}`}})
+	refused := answer{http.StatusBadRequest,
+		`{"__type":"ValidationException","message":"Value 'a-password' at 'value' failed to satisfy constraint"}`}
+	done := answer{http.StatusOK, `{}`}
 
-	failed := s.Marshal(&parameters{User: "a-password"})
-
-	require.Len(t, failed, 1)
-	for _, field := range failed {
-		assert.Contains(t, field.Error.Error(), "ValidationException")
+	type tagged struct {
+		User string `pms:"user, team=heat"`
+		Key  string `asm:"key, team=heat"`
 	}
-	assert.Contains(t, logged.String(), "Failed to write User")
-	assert.NotContains(t, logged.String(), "a-password")
+
+	for name, c := range map[string]struct {
+		from    interface{}
+		answers map[string]answer
+		failed  int
+		logged  string
+	}{
+		"parameter written": {&parameters{User: "a-password"},
+			map[string]answer{"PutParameter": done}, 0, "User"},
+		"parameter refused": {&parameters{User: "a-password"},
+			map[string]answer{"PutParameter": refused}, 1, "Failed to write User"},
+		"secret created": {&secrets{Key: "a-password"},
+			map[string]answer{"CreateSecret": done}, 0, "Successfully wrote Key"},
+		"secret updated": {&secrets{Key: "a-password"},
+			map[string]answer{"CreateSecret": refused, "UpdateSecret": done}, 0, "Successfully wrote Key"},
+		"secret refused": {&secrets{Key: "a-password"},
+			map[string]answer{"CreateSecret": refused, "UpdateSecret": refused}, 1, "Failed to write Key"},
+		"tags refused": {&tagged{User: "a-password", Key: "a-password"},
+			map[string]answer{"PutParameter": done, "AddTagsToResource": refused,
+				"CreateSecret": refused, "UpdateSecret": done, "TagResource": refused}, 2, "Failed to write tags on Key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, logged := serve(t, c.answers)
+
+			failed := s.Marshal(c.from)
+
+			assert.Len(t, failed, c.failed)
+			for _, field := range failed {
+				assert.Contains(t, field.Error.Error(), "ValidationException")
+			}
+			assert.Contains(t, logged.String(), c.logged)
+			assert.NotContains(t, logged.String(), "a-password")
+			assert.NotContains(t, logged.String(), secret)
+		})
+	}
 }

@@ -113,19 +113,24 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 		if err != nil {
 			_, err := p.updateAwsSecret(client, prm)
 			if err != nil {
+				log.Debug().Str("svc", p.service).Msgf("Failed to write %s", node.FqName)
 				im[node.FqName] = support.FullNameField{LocalName: node.FqName,
 					RemoteName: *prm.Name, Error: err, Field: node.Field, Value: node.Value}
 			} else {
+				log.Debug().Str("svc", p.service).Msgf("Successfully wrote %s", node.FqName)
 
 				if len(prm.Tags) > 0 {
 
 					_, err = p.tagAwsSecret(client, prm)
 					if err != nil {
+						log.Debug().Str("svc", p.service).Msgf("Failed to write tags on %s", node.FqName)
 						im[node.FqName] = support.FullNameField{LocalName: node.FqName,
 							RemoteName: *prm.Name, Error: err, Field: node.Field, Value: node.Value}
 					}
 				}
 			}
+		} else {
+			log.Debug().Str("svc", p.service).Msgf("Successfully wrote %s", node.FqName)
 		}
 	}
 

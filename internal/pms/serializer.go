@@ -167,7 +167,7 @@ func (p *Serializer) Upsert(node *parser.StructNode,
 				}
 			} else {
 
-				log.Debug().Str("svc", p.service).Msgf("No tags to add to %s - skipping", *prm.Name)
+				log.Debug().Str("svc", p.service).Msgf("No tags to add to %s - skipping", m[*prm.Name].FqName)
 
 			}
 		}
